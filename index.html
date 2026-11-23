@@ -489,7 +489,7 @@
 
     const STORAGE_KEY='metajhim_dmitry_v2', LAST_INJECT='2026-10-18', PCT_START='2026-11-08', PCT_END='2026-12-05';
     const DAY_KEYS=['d1','d2','d3','d4'];
-    const PLAN_KEYS=['phase','isDeload','target100','d1_main','d1_acc','d2_all','d3_main','d3_acc','d4_all','days'];
+    const PLAN_KEYS=['phase','isDeload','target100','d1_main','d1_acc','d2_all','d3_main','d3_acc','d4_all','days','weekStart','weekEnd'];
     const $=id=>document.getElementById(id),clone=v=>JSON.parse(JSON.stringify(v));
     const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k),obj=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
     const has=v=>v!==''&&v!==undefined&&v!==null;
@@ -513,8 +513,9 @@
     function validatePlan(p,partial=false){
       if(!obj(p)||!Number.isInteger(p.w)||p.w<1||p.w>16)throw Error('w должен быть целым числом от 1 до 16.');
       for(const k of Object.keys(p))if(k!=='w'&&!PLAN_KEYS.includes(k))throw Error(`Неизвестное поле плана: ${k}.`);
-      for(const k of PLAN_KEYS){if(!own(p,k)){if(!partial&&!['days','d4_all'].includes(k))throw Error(`Цикл ${p.w}: отсутствует ${k}.`);continue;}
+      for(const k of PLAN_KEYS){if(!own(p,k)){if(!partial&&!['days','d4_all','weekStart','weekEnd'].includes(k))throw Error(`Цикл ${p.w}: отсутствует ${k}.`);continue;}
         if(k==='days'){validateTrainingDays(p[k]);}
+        else if(k==='weekStart'||k==='weekEnd'){if(!validDate(p[k]))throw Error(k+': дата YYYY-MM-DD.');}
         else if(k==='d4_all'){if(typeof p[k]!=='string'||p[k].length>10000)throw Error('d4_all: строка до 10000 символов.');}
         else if(k==='isDeload'){if(typeof p[k]!=='boolean')throw Error('isDeload должен быть true или false.');}
         else if(k==='target100'){if(!Number.isInteger(p[k])||p[k]<1||p[k]>100)throw Error('target100: целое 1–100.');}
@@ -565,6 +566,8 @@
       const ranges={weight:[30,300,false],reps100:[0,100,true],rir:[0,20,true],shoulder:[0,10,true],shoulderLeft:[0,10,true],shoulderRight:[0,10,true]};
       for(const [w,d] of Object.entries(next.weeks)){
         if(!/^(?:[1-9]|1[0-6])$/.test(w)||!obj(d))throw Error('Некорректная запись цикла.');
+        for(const k of ['weekStart','weekEnd'])if(own(d,k)&&!validDate(d[k]))throw Error(k+': дата YYYY-MM-DD.');
+        if(d.weekStart&&d.weekEnd&&d.weekEnd<d.weekStart)throw Error('weekEnd не может быть раньше weekStart.');
         if(!own(d,'shoulderLeft')&&own(d,'shoulder'))d.shoulderLeft=d.shoulder;
         for(const [k,[lo,hi,integer]] of Object.entries(ranges)){if(!has(d[k]))continue;const value=num(d[k]);if(value===null||value<lo||value>hi||(integer&&!Number.isInteger(value)))throw Error(`Цикл ${w}: неверное значение ${k}.`);}
         if(d.planSnapshot){validatePlan(d.planSnapshot);if(d.planSnapshot.w!==Number(w))throw Error('Номер снимка плана не совпадает с циклей.');}
@@ -632,10 +635,14 @@
       return addDays(data.compDate,-((new Date(epoch(data.compDate)).getUTCDay()+6)%7));
     }
     function weekStartDate(w,data=state){
+      const explicit=data.customPlan?.find(p=>p.w===w)?.weekStart||data.weeks?.[w]?.weekStart;
+      if(validDate(explicit))return explicit;
+      if(w===6)return '2026-11-23';
       if(validDate(data.weeks?.[w]?.calendarStart))return data.weeks[w].calendarStart;
-      const normal=addDays(data.cycleStart,(w-1)*10),start=validDate(data.compDate)?addDays(data.compDate,-9):null;
+      const normal=w<6?addDays(data.cycleStart,(w-1)*7):addDays('2026-11-23',(w-6)*10),start=validDate(data.compDate)?addDays(data.compDate,-9):null;
       return w===16&&start&&start>=normal&&!hasFact(data.weeks?.[16]||{})?start:normal;
     }
+    function weekEndDate(w,data=state){const explicit=data.customPlan?.find(p=>p.w===w)?.weekEnd||data.weeks?.[w]?.weekEnd;return validDate(explicit)?explicit:addDays(weekStartDate(w,data),w<6?6:9);}
     function calendarWeek(data=state){
       const today=todayDate();
       for(let w=16;w>=1;w--)if(weekStartDate(w,data)<=today)return w;
@@ -644,7 +651,7 @@
     function competitionDateLabel(){return state.compDateSource==='patch'?'Дата старта из патча':'Ориентир старта';}
     function competitionCalendarNote(){
       if(!validDate(state.compDate))return '';
-      const start=weekStartDate(16),end=addDays(start,9),firstGap=addDays(weekStartDate(15),10);
+      const start=weekStartDate(16),end=weekEndDate(16),firstGap=addDays(weekEndDate(15),1);
       if(state.compDate<start||state.compDate>end)return ' '+competitionDateLabel()+': '+dateLabel(state.compDate)+' — вне цикла 16. Сдвиг пересёк бы предыдущие циклы или изменил бы датировку записанного факта.';
       return ' '+competitionDateLabel()+': '+dateLabel(state.compDate)+' · цикл 16 ('+dateLabel(start)+' — '+dateLabel(end)+').'+(start>firstGap?' Промежуток без циклов плана: '+dateLabel(firstGap)+' — '+dateLabel(addDays(start,-1))+'.':'');
     }
@@ -681,7 +688,7 @@
       const w=state.activeWeek,count=workoutDayCount(w);if(activeWorkoutDay>count)activeWorkoutDay=1;
       const n=activeWorkoutDay,plan=getWeekPlan(w),dateShort=d=>new Intl.DateTimeFormat('ru-RU',{timeZone:'UTC',day:'numeric',month:'short'}).format(new Date(epoch(d)));
       $('diaryWeekSelect').innerHTML=Array.from({length:16},(_,i)=>`<option value="${i+1}">Цикл ${i+1}</option>`).join('');$('diaryWeekSelect').value=w;$('diaryPrevWeek').disabled=w===1;$('diaryNextWeek').disabled=w===16;
-      $('diaryWeekRange').textContent=`${dateShort(weekStartDate(w))} — ${dateShort(addDays(weekStartDate(w),9))} · сегодня ${dateShort(todayDate())}`;
+      $('diaryWeekRange').textContent=`${dateShort(weekStartDate(w))} — ${dateShort(weekEndDate(w))} · сегодня ${dateShort(todayDate())}`;
       const names=['Жим 1','Ноги','Жим 2','Спина и плечи'],titles=['Жим 1','Ноги','Жим 2 · 100 кг','Спина и стабилизаторы плеча'];
       $('diaryDays').classList.toggle('four-days',count===4);
       $('diaryDays').innerHTML=workoutDayOrder(w).map((day,i)=>`<button class="diary-tab" id="diaryDay${day}" role="tab" aria-controls="workoutContainer" aria-selected="${n===day}" tabindex="${n===day?0:-1}" onclick="selectWorkoutDay(${day})"><strong>${names[day-1]}</strong><span>${dateShort(trainingDate(w,day))} · шаг ${i+1}</span></button>`).join('');
@@ -825,7 +832,7 @@
     }
     function getBio(){return {baseline:clone(BASELINE_BIO),ferritin:has(state.ferritin)?state.ferritin:null,iron:has(state.iron)?state.iron:null,units:{ferritin:'нг/мл',iron:'мкмоль/л'}};}
     function weeklyPayload(){
-      const w=state.activeWeek,start=weekStartDate(w),end=addDays(start,9),checks={};
+      const w=state.activeWeek,start=weekStartDate(w),end=weekEndDate(w),checks={};
       for(const [key,value] of Object.entries(state.suppChecks))if(key.slice(0,10)>=start&&key.slice(0,10)<=end)checks[key]=value;
       const plan=getWeekPlan(w),fact=clone(state.weeks[w]||{}),best=workoutBest(fact);
       return {schema:'metajhim.weekly-report.v1',athlete:'Дмитрий Мухин',week:w,weekStart:start,weekEnd:end,phase:plan.phase,targetRepsKMS:state.targetRepsKMS,targetRepsMS:state.targetRepsMS,compDate:state.compDate,compDateSource:state.compDateSource,plan:{...clone(plan),days:trainingDays(plan)},fact:{...fact,...best},biochemistry:getBio(),recordedBiochemistry:state.weeks[w]?.biochemistry||null,pct:{lastInjectDate:LAST_INJECT,startDate:PCT_START,endDate:PCT_END,userProvidedSchedule:true,today:pctForDate(todayDate())},suppChecks:checks,protectedThrough:protectedThrough()};

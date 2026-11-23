@@ -7,11 +7,14 @@ const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/ht
  try{
   const page=await browser.newPage({viewport:{width:390,height:844}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto('http://127.0.0.1:'+server.address().port);
+  assert.deepEqual(await page.evaluate(()=>[weekStartDate(5),weekEndDate(5),weekStartDate(6),weekEndDate(6),weekStartDate(7),weekEndDate(7)]),['2026-11-16','2026-11-22','2026-11-23','2026-12-02','2026-12-03','2026-12-12']);
+  assert(await page.evaluate(()=>{const data=structuredClone(state);data.customPlan=structuredClone(defaultPlan);data.customPlan[5].weekStart='2026-11-24';data.customPlan[5].weekEnd='2026-12-03';validatePlan(data.customPlan[5]);return weekStartDate(6,data)==='2026-11-24'&&weekEndDate(6,data)==='2026-12-03';}));
   await page.evaluate(()=>{
    const p=structuredClone(getWeekPlan(6));p.days=trainingDays(p);p.days.d4=[{id:'back',name:'Тяга блока',prescription:'3×12',unit:'reps',setCount:3}];p.d4_all='Спина и плечи';
    state.customPlan=structuredClone(defaultPlan);state.customPlan[5]=p;selectDiaryWeek(6);
   });
   assert.deepEqual(await page.locator('#diaryDays button').evaluateAll(nodes=>nodes.map(n=>n.id)),['diaryDay1','diaryDay2','diaryDay4','diaryDay3']);
+  assert.match(await page.locator('#diaryWeekRange').textContent(),/23 нояб.*2 дек/);
   assert(await page.evaluate(()=>{const start=weekStartDate(6);return epoch(trainingDate(6,3))-epoch(trainingDate(6,1))===5*DAY&&epoch(weekStartDate(7))-epoch(start)===10*DAY&&weeklyPayload().weekEnd===addDays(start,9);}));
   await page.locator('#diaryDay2').click();await page.locator('#diaryDay2').press('ArrowRight');assert.equal(await page.locator('#diaryDay4').getAttribute('aria-selected'),'true');
   await page.locator('.exercise-toggle').first().click();await page.locator('.set-row input').first().fill('42');
