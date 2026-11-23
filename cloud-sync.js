@@ -73,7 +73,7 @@
         if(!remote||!equal(result.value,remote.data)){saved=await write(result.value,remote,t);if(!saved)continue;}
         if(epoch!==generation)return;
         const rebased=merge(local,capture(),saved.data);if(rebased.conflicts.length){conflict(saved);return;}
-        accept(rebased.value,{focus:manual});persistBase(saved.data,saved.revision);status('Синхронизировано · '+new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})+(manual?' · неделя '+adapter.read().activeWeek:''));
+        accept(rebased.value,{focus:manual});persistBase(saved.data,saved.revision);status('Синхронизировано · '+new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})+(manual?' · цикл '+adapter.read().activeWeek:''));
         if(!equal(rebased.value,saved.data))changed();return;
       }
       throw Error('Облако изменилось во время сохранения. Повторите синхронизацию.');
