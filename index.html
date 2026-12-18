@@ -120,6 +120,8 @@
     #chartDialog.chart-fit .chart-shell{flex:1;min-height:0;overflow:hidden;margin-block:0}
     #chartDialog.chart-fit .chart-shell svg{width:100%;height:100%;max-width:720px}
     #chartDialog.chart-fit .progress-intro{display:none}
+    .diary-tabs.six-days{grid-template-columns:repeat(3,minmax(0,1fr))}
+    @media(max-width:540px){.diary-tabs.six-days{grid-template-columns:repeat(2,minmax(0,1fr))}}
   </style>
 </head>
 <body>
@@ -437,6 +439,7 @@
           <div class="diary-head"><div><h2 id="diaryTitle">Дневник тренировок</h2><p class="diary-sub" id="diaryWeekRange"></p></div><div class="diary-week-nav"><button id="diaryPrevWeek" type="button" aria-label="Предыдущая цикл" onclick="moveDiaryWeek(-1)">‹</button><select id="diaryWeekSelect" aria-label="Цикл дневника" onchange="selectDiaryWeek(Number(this.value))"></select><button id="diaryNextWeek" type="button" aria-label="Следующая цикл" onclick="moveDiaryWeek(1)">›</button></div></div>
           <div class="diary-tabs" id="diaryDays" role="tablist" aria-label="Тренировочные дни" onkeydown="diaryDayKeys(event)"></div>
           <div class="diary-day-heading"><h3 id="diaryDayTitle"></h3><span class="diary-save" id="diarySaveStatus" role="status">Сохраняется автоматически</span></div>
+          <p id="diaryDayDates" class="diary-sub" style="margin-bottom:12px"></p>
           <div id="workoutContainer" role="tabpanel" tabindex="0" aria-labelledby="diaryDay1"></div>
         </section>
 
@@ -488,8 +491,8 @@
     }
 
     const STORAGE_KEY='metajhim_dmitry_v2', LAST_INJECT='2026-10-18', PCT_START='2026-11-08', PCT_END='2026-12-05';
-    const DAY_KEYS=['d1','d2','d3','d4'];
-    const PLAN_KEYS=['phase','isDeload','target100','d1_main','d1_acc','d2_all','d3_main','d3_acc','d4_all','days','weekStart','weekEnd'];
+    const DAY_KEYS=['d1','d2','d3','d4','d5','d6'];
+    const PLAN_KEYS=['phase','isDeload','target100','d1_main','d1_acc','d2_all','d3_main','d3_acc','d4_all','days','weekStart','weekEnd','schedule'];
     const $=id=>document.getElementById(id),clone=v=>JSON.parse(JSON.stringify(v));
     const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k),obj=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
     const has=v=>v!==''&&v!==undefined&&v!==null;
@@ -513,8 +516,18 @@
     function validatePlan(p,partial=false){
       if(!obj(p)||!Number.isInteger(p.w)||p.w<1||p.w>16)throw Error('w должен быть целым числом от 1 до 16.');
       for(const k of Object.keys(p))if(k!=='w'&&!PLAN_KEYS.includes(k))throw Error(`Неизвестное поле плана: ${k}.`);
-      for(const k of PLAN_KEYS){if(!own(p,k)){if(!partial&&!['days','d4_all','weekStart','weekEnd'].includes(k))throw Error(`Цикл ${p.w}: отсутствует ${k}.`);continue;}
+      for(const k of PLAN_KEYS){if(!own(p,k)){if(!partial&&!['days','d4_all','weekStart','weekEnd','schedule'].includes(k))throw Error(`Цикл ${p.w}: отсутствует ${k}.`);continue;}
         if(k==='days'){validateTrainingDays(p[k]);}
+        else if(k==='schedule'){
+          if(!Array.isArray(p[k])||!p[k].length||p[k].length>6)throw Error('schedule: от 1 до 6 тренировок.');
+          const seen=new Set();
+          for(const item of p[k]){
+            if(!obj(item)||!DAY_KEYS.includes(item.day)||seen.has(item.day)||!validDate(item.date)||typeof item.label!=='string'||!item.label.trim()||item.label.length>300)throw Error('schedule: уникальный day (d1–d6), дата YYYY-MM-DD и непустой label.');
+            seen.add(item.day);
+            if(p.weekStart&&item.date<p.weekStart||p.weekEnd&&item.date>p.weekEnd)throw Error('Дата schedule вне диапазона цикла.');
+            if(!partial&&(!p.days||!Array.isArray(p.days[item.day])))throw Error('В days отсутствует '+item.day+' из schedule.');
+          }
+        }
         else if(k==='weekStart'||k==='weekEnd'){if(!validDate(p[k]))throw Error(k+': дата YYYY-MM-DD.');}
         else if(k==='d4_all'){if(typeof p[k]!=='string'||p[k].length>10000)throw Error('d4_all: строка до 10000 символов.');}
         else if(k==='isDeload'){if(typeof p[k]!=='boolean')throw Error('isDeload должен быть true или false.');}
@@ -524,9 +537,9 @@
       if(partial&&Object.keys(p).length===1)throw Error(`В цикле ${p.w} не указаны изменения.`);
     }
     function validateTrainingDays(days){
-      if(!obj(days)||Object.keys(days).some(k=>!DAY_KEYS.includes(k)))throw Error('days: ожидаются d1, d2, d3 и необязательный d4.');
+      if(!obj(days)||Object.keys(days).some(k=>!DAY_KEYS.includes(k)))throw Error('days: допустимы только d1–d6.');
       for(const key of DAY_KEYS){
-        if(key==='d4'&&!own(days,key))continue;
+        if(['d4','d5','d6'].includes(key)&&!own(days,key))continue;
         if(!Array.isArray(days[key])||days[key].length>30)throw Error(`${key}: массив до 30 упражнений.`);
         const seen=new Set();for(const e of days[key]){
           if(!obj(e)||typeof e.id!=='string'||!/^[a-zA-Z0-9_-]{1,80}$/.test(e.id)||seen.has(e.id))throw Error('Упражнению нужен уникальный id.');seen.add(e.id);
@@ -537,7 +550,7 @@
     }
     function validateWorkouts(workouts){
       if(!obj(workouts)||Object.keys(workouts).some(k=>!DAY_KEYS.includes(k)))throw Error('Неверные дни дневника.');
-      if(Array.isArray(workouts.d4)&&workouts.d4.length===0)delete workouts.d4;
+      for(const key of DAY_KEYS)if(Array.isArray(workouts[key])&&workouts[key].length===0)delete workouts[key];
       for(const day of Object.values(workouts)){
         if(!obj(day)||!validDate(day.date)||!Array.isArray(day.exercises)||day.exercises.length>30)throw Error('Неверная запись тренировки.');
         const seen=new Set();for(const e of day.exercises){
@@ -595,10 +608,10 @@
       try{let saved=localStorage.getItem(STORAGE_KEY);if(saved===null){saved=localStorage.getItem('metajhim_dmitry_v4');if(saved!==null)migrationSource='metajhim_dmitry_v4';}if(saved!==null)state=normalizeState(JSON.parse(saved));else state=normalizeState(state);}
       catch(e){storageProblem='Не удалось прочитать сохранение. Оригинал не перезаписан. Скачайте его кнопкой архива. '+e.message;state=normalizeState(clone(INITIAL_STATE));}
       if(!own(state.weeks,'1')&&Object.keys(state.weeks).length===0&&!storageProblem){state.weeks[1]={weight:100,reps100:15,rir:2,shoulder:2,shoulderLeft:2,shoulderRight:'',d1_fact:'100 кг × 15 (RIR 2) + 3×5',d2_fact:'',d3_fact:'',notes:'19.10.2026: 100 кг × 15, запас 2 повтора. Контроль левого плеча.'};}
-      fillSettings();lastToday=todayDate();renderAll();updatePctCountdown();
+      activeWorkoutDay=workoutDayOrder(state.activeWeek)[0];fillSettings();lastToday=todayDate();renderAll();updatePctCountdown();
       if(storageProblem)storageWarning(storageProblem);else if(migrationSource)showToast('Найден дневник v4. Дальнейшие изменения сохранятся под ключом v2.');
       initPwa();
-      window.MetaJhimCloud?.init({read:()=>{if(storageProblem)throw Error('Сначала восстановите локальное сохранение из архива.');return clone(state);},validate:data=>normalizeState(data),apply:(data,options={})=>{const markerChanged=data.planUpdate?.id&&data.planUpdate.id!==state.planUpdate?.id;const week=(options.focus||markerChanged)?cloudPlanWeek(data):state.activeWeek;const next=normalizeState({...data,activeWeek:week});localStorage.setItem(STORAGE_KEY,JSON.stringify(next));state=next;if(options.focus||markerChanged){activeWorkoutDay=1;openExercises.clear();}fillSettings();renderAll();updatePctCountdown();},download:downloadJSON});
+      window.MetaJhimCloud?.init({read:()=>{if(storageProblem)throw Error('Сначала восстановите локальное сохранение из архива.');return clone(state);},validate:data=>normalizeState(data),apply:(data,options={})=>{const markerChanged=data.planUpdate?.id&&data.planUpdate.id!==state.planUpdate?.id;const week=(options.focus||markerChanged)?cloudPlanWeek(data):state.activeWeek;const next=normalizeState({...data,activeWeek:week});localStorage.setItem(STORAGE_KEY,JSON.stringify(next));state=next;if(options.focus||markerChanged){activeWorkoutDay=workoutDayOrder(state.activeWeek)[0];openExercises.clear();}fillSettings();renderAll();updatePctCountdown();},download:downloadJSON});
       // Calendar refresh on midnight in Moscow, including tabs that were suspended overnight.
       setInterval(refreshDate,30000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshDate();});
       for(const id of ['compDate','weekSelect','factWeight','factReps100','factRIR','factShoulder','factShoulderRight','weekNotes','importJsonArea']){const label=$(id).previousElementSibling;if(label?.tagName==='LABEL')label.htmlFor=id;}
@@ -609,7 +622,7 @@
       $('weekSelect').value=state.activeWeek;$('compDate').value=state.compDate;
     }
     function saveSettings(){state.compDate=$('compDate').value;state.compDateSource='manual';saveToStorage();renderAll();}
-    function changeWeek(){state.activeWeek=Number($('weekSelect').value);saveToStorage();renderAll();}
+    function changeWeek(){state.activeWeek=Number($('weekSelect').value);activeWorkoutDay=workoutDayOrder(state.activeWeek)[0];saveToStorage();renderAll();}
     function updatePctCountdown(){
       const today=todayDate(),p=pctForDate(today),dayWord=n=>{const a=n%10,b=n%100;return a===1&&b!==11?'день':a>=2&&a<=4&&(b<12||b>14)?'дня':'дней';};
       const longDate=d=>new Intl.DateTimeFormat('ru-RU',{timeZone:'UTC',day:'numeric',month:'long'}).format(new Date(epoch(d)));
@@ -655,7 +668,8 @@
       if(state.compDate<start||state.compDate>end)return ' '+competitionDateLabel()+': '+dateLabel(state.compDate)+' — вне цикла 16. Сдвиг пересёк бы предыдущие циклы или изменил бы датировку записанного факта.';
       return ' '+competitionDateLabel()+': '+dateLabel(state.compDate)+' · цикл 16 ('+dateLabel(start)+' — '+dateLabel(end)+').'+(start>firstGap?' Промежуток без циклов плана: '+dateLabel(firstGap)+' — '+dateLabel(addDays(start,-1))+'.':'');
     }
-    function trainingDate(w,n){return state.weeks[w]?.workouts?.['d'+n]?.date||addDays(weekStartDate(w),[0,2,5,4][n-1]);}
+    function plannedTrainingDate(w,n){const scheduled=getWeekPlan(w).schedule?.find(item=>item.day==='d'+n);return scheduled?.date||addDays(weekStartDate(w),[0,2,5,4,6,7][n-1]);}
+    function trainingDate(w,n){return state.weeks[w]?.workouts?.['d'+n]?.date||plannedTrainingDate(w,n);}
     function parseExercise(text,id,name){
       let setCount=1;
       const match=text.match(/(?:^|[^\d.])(\d{1,2})\s*[×xх]\s*(?:\d|\()/i),series=text.match(/(\d{1,2})\s+сери[йия]/i);
@@ -668,32 +682,35 @@
     function trainingDays(plan){
       const split=text=>text.split(/\s*\|\s*|\s+\+\s+(?=[А-ЯЁA-Za-z])/).map(x=>x.trim()).filter(Boolean);
       const saturday=()=>split((plan.d4_all||'').replace(/^День\s*4\b[^:]*:\s*/i,'')).map(t=>t.includes(':')?t:t.replace(/\s+(?=\d{1,2}\s*[×xх]\s*\d)/i,': ')).filter(t=>t.includes(':')).map((t,i)=>parseExercise(t,`d4-acc-${i}`));
-      if(plan.days){const days=clone(plan.days);if(!own(days,'d4'))days.d4=saturday();return days;}
+      if(plan.days){const days=clone(plan.days);if(!own(days,'d4'))days.d4=saturday();return {d5:[],d6:[],...days};}
       const accessory=(text,day)=>split(text).filter(t=>/:|L-Fly|Y-под|ротатор/i.test(t)).map((t,i)=>parseExercise(t,`d${day}-acc-${i}`));
-      return {d1:[parseExercise(plan.d1_main,'d1-main',/^Разминка:/.test(plan.d1_main)?'Разминка':'Соревновательный жим лёжа'),...accessory(plan.d1_acc,1)],d2:split(plan.d2_all).filter(t=>/:/.test(t)).map((t,i)=>parseExercise(t,`d2-acc-${i}`)),d3:[parseExercise(plan.d3_main,'d3-main','Специальный жим 100 кг'),...accessory(plan.d3_acc,3)],d4:saturday()};
+      return {d1:[parseExercise(plan.d1_main,'d1-main',/^Разминка:/.test(plan.d1_main)?'Разминка':'Соревновательный жим лёжа'),...accessory(plan.d1_acc,1)],d2:split(plan.d2_all).filter(t=>/:/.test(t)).map((t,i)=>parseExercise(t,`d2-acc-${i}`)),d3:[parseExercise(plan.d3_main,'d3-main','Специальный жим 100 кг'),...accessory(plan.d3_acc,3)],d4:saturday(),d5:[],d6:[]};
     }
     function dayExercises(w,n){
-      const planned=trainingDays(getWeekPlan(w))['d'+n],saved=state.weeks[w]?.workouts?.['d'+n]?.exercises||[];
-      const merged=planned.map(e=>saved.find(s=>s.id===e.id)||{...e,sets:Array.from({length:e.setCount},emptySet),comment:''});
+      const planned=trainingDays(getWeekPlan(w))['d'+n]||[],saved=state.weeks[w]?.workouts?.['d'+n]?.exercises||[];
+      const merged=planned.map(e=>{const record=saved.find(s=>s.id===e.id);return record?{...record,name:e.name,prescription:e.prescription}:{...e,sets:Array.from({length:e.setCount},emptySet),comment:''};});
       // Entries restored from JSON remain visible even if the exercise was removed from a later plan.
       return [...merged,...saved.filter(e=>!planned.some(p=>p.id===e.id))];
     }
-    function selectDiaryWeek(w){if(!Number.isInteger(w)||w<1||w>16)return;$('weekSelect').value=w;activeWorkoutDay=1;changeWeek();}
+    function selectDiaryWeek(w){if(!Number.isInteger(w)||w<1||w>16)return;$('weekSelect').value=w;activeWorkoutDay=workoutDayOrder(w)[0];changeWeek();}
     function moveDiaryWeek(offset){selectDiaryWeek(state.activeWeek+offset);}
     function workoutDayCount(w){return dayExercises(w,4).length||has(state.weeks[w]?.d4_fact)?4:3;}
-    function workoutDayOrder(w){return workoutDayCount(w)===4?[1,2,4,3]:[1,2,3];}
+    function workoutDayOrder(w){const schedule=getWeekPlan(w).schedule;if(schedule)return schedule.map(item=>Number(item.day.slice(1)));return [...(workoutDayCount(w)===4?[1,2,4,3]:[1,2,3]),...[5,6].filter(n=>dayExercises(w,n).length||has(state.weeks[w]?.['d'+n+'_fact']))];}
     function selectWorkoutDay(n){if(!workoutDayOrder(state.activeWeek).includes(n))return;activeWorkoutDay=n;renderDiary();}
     function diaryDayKeys(event){const keys=['ArrowLeft','ArrowRight','Home','End'];if(!keys.includes(event.key))return;event.preventDefault();const order=workoutDayOrder(state.activeWeek),i=order.indexOf(activeWorkoutDay);selectWorkoutDay(event.key==='Home'?order[0]:event.key==='End'?order.at(-1):order[(i+order.length+(event.key==='ArrowRight'?1:-1))%order.length]);$('diaryDay'+activeWorkoutDay).focus();}
     function renderDiary(){
-      const w=state.activeWeek,count=workoutDayCount(w);if(activeWorkoutDay>count)activeWorkoutDay=1;
+      const w=state.activeWeek,order=workoutDayOrder(w),count=order.length;if(!order.includes(activeWorkoutDay))activeWorkoutDay=order[0];
       const n=activeWorkoutDay,plan=getWeekPlan(w),dateShort=d=>new Intl.DateTimeFormat('ru-RU',{timeZone:'UTC',day:'numeric',month:'short'}).format(new Date(epoch(d)));
       $('diaryWeekSelect').innerHTML=Array.from({length:16},(_,i)=>`<option value="${i+1}">Цикл ${i+1}</option>`).join('');$('diaryWeekSelect').value=w;$('diaryPrevWeek').disabled=w===1;$('diaryNextWeek').disabled=w===16;
       $('diaryWeekRange').textContent=`${dateShort(weekStartDate(w))} — ${dateShort(weekEndDate(w))} · сегодня ${dateShort(todayDate())}`;
-      const names=['Жим 1','Ноги','Жим 2','Спина и плечи'],titles=['Жим 1','Ноги','Жим 2 · 100 кг','Спина и стабилизаторы плеча'];
-      $('diaryDays').classList.toggle('four-days',count===4);
-      $('diaryDays').innerHTML=workoutDayOrder(w).map((day,i)=>`<button class="diary-tab" id="diaryDay${day}" role="tab" aria-controls="workoutContainer" aria-selected="${n===day}" tabindex="${n===day?0:-1}" onclick="selectWorkoutDay(${day})"><strong>${names[day-1]}</strong><span>${dateShort(trainingDate(w,day))} · шаг ${i+1}</span></button>`).join('');
-      $('workoutContainer').setAttribute('aria-labelledby','diaryDay'+n);$('diaryDayTitle').textContent=titles[n-1];$('diarySaveStatus').textContent='Сохраняется автоматически';
-      const exercises=dayExercises(w,n),note=[plan.d1_acc,plan.d2_all,plan.d3_acc,plan.d4_all||''][n-1];
+      const names=['Жим 1','Ноги','Жим 2','Спина и плечи','Спина, облегчённая','Ноги, облегчённые'],titles=['Жим 1','Ноги','Жим 2 · 100 кг','Спина и стабилизаторы плеча','Спина, облегчённая','Ноги, облегчённые'];
+      const dayLabel=day=>plan.schedule?.find(item=>item.day==='d'+day)?.label||names[day-1];
+      $('diaryDays').classList.toggle('four-days',count>=4);$('diaryDays').classList.toggle('six-days',count>4);
+      $('diaryDays').innerHTML=order.map((day,i)=>`<button class="diary-tab" id="diaryDay${day}" role="tab" aria-controls="workoutContainer" aria-selected="${n===day}" tabindex="${n===day?0:-1}" onclick="selectWorkoutDay(${day})"><strong>${esc(dayLabel(day))}</strong><span>${dateShort(plannedTrainingDate(w,day))} · шаг ${i+1}</span></button>`).join('');
+      $('workoutContainer').setAttribute('aria-labelledby','diaryDay'+n);$('diaryDayTitle').textContent=plan.schedule?dayLabel(n):titles[n-1];$('diarySaveStatus').textContent='Сохраняется автоматически';
+      const planned=plannedTrainingDate(w,n),actual=state.weeks[w]?.workouts?.['d'+n]?.date;
+      $('diaryDayDates').textContent='По плану: '+dateLabel(planned)+(actual?' · Факт: '+dateLabel(actual):'');
+      const exercises=dayExercises(w,n),note=[plan.d1_acc,plan.d2_all,plan.d3_acc,plan.d4_all||'','',''][n-1];
       $('workoutContainer').innerHTML=`${exercises.length?(n===3&&!/[:]|L-Fly|Молотки/.test(note)?`<p class="diary-plan-note">${esc(note)}</p>`:''):`<p class="diary-plan-note">${esc(note)}</p>`}<div class="diary-exercises">${exercises.map((e,i)=>renderExercise(e,i,n)).join('')}</div>${has(state.weeks[w]?.['d'+n+'_fact'])?`<details class="legacy-note"><summary>Прежняя запись дня</summary><textarea id="d${n}FactInput" rows="3" aria-label="Прежняя запись дня ${n}" oninput="saveLegacyDay(${n},this.value)">${esc(state.weeks[w]['d'+n+'_fact'])}</textarea></details>`:''}`;
     }
     function renderExercise(e,i,n){
@@ -840,7 +857,7 @@
     function reportText(){
       const p=weeklyPayload(),d=p.fact;
       return [`Дмитрий Мухин · цикл ${p.week} (${dateLabel(p.weekStart)}–${dateLabel(p.weekEnd)})`,`${p.phase}\n100 кг: план ${p.plan.target100} / факт ${show(d.reps100)} повт.; RIR ${show(d.rir)}`,`Утренний вес ${show(d.weight,' кг')} · левое плечо ${show(d.shoulderLeft,'/10')} · правое ${show(d.shoulderRight,'/10')}`,
-        ...workoutDayOrder(p.week).flatMap(n=>[`День ${n} · план: ${p.plan.days['d'+n].map(e=>e.name+': '+e.prescription).join(' | ')||(n===4?p.plan.d4_all||'—':'—')}`,`День ${n} · факт:\n${dayReport(d,n)}`]),
+        ...[...new Set([...workoutDayOrder(p.week),...Object.keys(d.workouts||{}).map(k=>Number(k.slice(1)))])].flatMap(n=>[`День ${n} · план: ${(p.plan.days['d'+n]||[]).map(e=>e.name+': '+e.prescription).join(' | ')||(n===4?p.plan.d4_all||'—':'—')}`,`День ${n} · факт:\n${dayReport(d,n)}`]),
         `Биохимия: ферритин ${show(state.ferritin,' нг/мл')}, железо ${show(state.iron,' мкмоль/л')}. Исходные показатели 18.10.2026 включены в JSON.`,
         `ПКТ: последний укол 18.10.2026, пользовательский график 08.11–05.12.2026. Отметок приёма за цикл: ${Object.values(p.suppChecks).filter(Boolean).length}.`,
         `Заметки: ${show(d.notes)}`,'--- JSON для тренера ---',JSON.stringify(p)].join('\n');
@@ -873,7 +890,7 @@
         const seen=new Set();for(const p of entries){validatePlan(p,true);if(seen.has(p.w))throw Error(`Цикл ${p.w} повторяется.`);seen.add(p.w);}
         for(const w of resets){const replacement=entries.find(p=>p.w===w);if(!replacement)throw Error(`Для очистки цикла ${w} нужен её полный новый план.`);validatePlan(replacement);}
         const plan=clone(getActivePlan().map(p=>getWeekPlan(p.w)));let planChanged=false;
-        for(const p of entries){const i=plan.findIndex(x=>x.w===p.w),old=plan[i],keys=PLAN_KEYS.filter(k=>own(p,k)&&JSON.stringify(p[k])!==JSON.stringify(old[k]));if(keys.length||resets.includes(p.w)){plan[i]={...old,...p};if(!own(p,'days')&&old.days){const days=clone(old.days),fields={d1:['d1_main','d1_acc'],d2:['d2_all'],d3:['d3_main','d3_acc'],d4:['d4_all']};const fallback=trainingDays({...plan[i],days:null});for(const day of DAY_KEYS)if(fields[day].some(k=>keys.includes(k)))days[day]=fallback[day];plan[i].days=days;}planChanged=true;for(const k of keys)changes.push(k==='days'?`Цикл ${p.w} · обновлён список упражнений и количество подходов`:`Цикл ${p.w} · ${k}: ${old[k]} → ${p[k]}`);}
+        for(const p of entries){const i=plan.findIndex(x=>x.w===p.w),old=plan[i],keys=PLAN_KEYS.filter(k=>own(p,k)&&JSON.stringify(p[k])!==JSON.stringify(old[k]));if(keys.length||resets.includes(p.w)){plan[i]={...old,...p};if(!own(p,'days')&&old.days){const days=clone(old.days),fields={d1:['d1_main','d1_acc'],d2:['d2_all'],d3:['d3_main','d3_acc'],d4:['d4_all']};const fallback=trainingDays({...plan[i],days:null});for(const day of DAY_KEYS)if((fields[day]||[]).some(k=>keys.includes(k)))days[day]=fallback[day];plan[i].days=days;}validatePlan(plan[i]);planChanged=true;for(const k of keys)changes.push(k==='days'?`Цикл ${p.w} · обновлён список упражнений и количество подходов`:`Цикл ${p.w} · ${k}: ${old[k]} → ${p[k]}`);}
           if(resets.includes(p.w)){const d=next.weeks[p.w]||{};for(const k of ['workouts','planSnapshot','summaryOverrides','reps100','rir',...DAY_KEYS.flatMap(day=>[day+'_fact',day+'_done'])])delete d[k];d.updatedAt=new Date().toISOString();next.weeks[p.w]=d;changes.unshift(`НЕДЕЛЯ ${p.w}: заменить план и очистить все подходы, комментарии упражнений, прежние записи тренировок и результат 100 кг / RIR. Вес, плечи и заметки цикла сохранятся.`);}
         }
         if(planChanged)next.customPlan=plan;
@@ -902,7 +919,8 @@
           }
         }
       }
-      return {next,changes,skipped,boundary,resets,hasFactChanges,ignored:['weeks','suppChecks','lastInjectDate','cycleStart','ferritin','iron',...(resets.length?[]:['activeWeek'])].filter(k=>own(parsed,k))};
+      if(own(parsed,'activeWeek')){if(!Number.isInteger(parsed.activeWeek)||parsed.activeWeek<1||parsed.activeWeek>16)throw Error('activeWeek: от 1 до 16.');if(next.activeWeek!==parsed.activeWeek)changes.push('Открыть цикл '+parsed.activeWeek);next.activeWeek=parsed.activeWeek;if(changes.length)next.planUpdate={id:crypto.randomUUID(),week:parsed.activeWeek};}
+      return {next,changes,skipped,boundary,resets,hasFactChanges,ignored:['weeks','suppChecks','lastInjectDate','cycleStart','ferritin','iron',...[]].filter(k=>own(parsed,k))};
     }
     function previewPatch(){
       pendingPatch=null;$('applyPatchButton').disabled=true;
@@ -911,7 +929,7 @@
     }
     function applyImportedJson(){
       if(!pendingPatch)return;
-      try{const p=preparePatch(importWithReset());if(!p.changes.length)throw Error('Нет изменений. Проверьте патч заново.');if(JSON.stringify(p.changes)!==JSON.stringify(pendingPatch.changes)){previewPatch();throw Error('Предпросмотр обновился. Проверьте его перед применением.');}if(p.resets.length||p.hasFactChanges)localStorage.setItem('metajhim_plan_reset_backup_v1',JSON.stringify({...clone(state),customPlan:clone(getActivePlan()),schema:'metajhim.backup.v2'}));if(!saveToStorage(p.next))throw Error('Патч не применён: недоступно сохранение.');state=p.next;if(p.resets.length){activeWorkoutDay=1;openExercises.clear();}closeImportModal();fillSettings();renderAll();updatePctCountdown();showToast(p.resets.length?'Цикл обновлена. Подходы пустые; изменения отправляются в облако.':'Патч применён. История и отметки добавок сохранены.');}
+      try{const p=preparePatch(importWithReset());if(!p.changes.length)throw Error('Нет изменений. Проверьте патч заново.');if(JSON.stringify(p.changes)!==JSON.stringify(pendingPatch.changes)){previewPatch();throw Error('Предпросмотр обновился. Проверьте его перед применением.');}if(p.resets.length||p.hasFactChanges)localStorage.setItem('metajhim_plan_reset_backup_v1',JSON.stringify({...clone(state),customPlan:clone(getActivePlan()),schema:'metajhim.backup.v2'}));if(!saveToStorage(p.next))throw Error('Патч не применён: недоступно сохранение.');state=p.next;activeWorkoutDay=workoutDayOrder(state.activeWeek)[0];if(p.resets.length){activeWorkoutDay=workoutDayOrder(state.activeWeek)[0];openExercises.clear();}closeImportModal();fillSettings();renderAll();updatePctCountdown();showToast(p.resets.length?'Цикл обновлена. Подходы пустые; изменения отправляются в облако.':'Патч применён. История и отметки добавок сохранены.');}
       catch(e){$('patchPreview').className='notice error';$('patchPreview').textContent=e.message;}
     }
     function downloadJSON(payload,name){const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:'application/json;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
